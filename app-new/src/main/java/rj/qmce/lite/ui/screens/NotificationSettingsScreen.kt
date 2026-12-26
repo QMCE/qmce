@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +29,7 @@ import rj.qmce.lite.ui.wear.QmceScreenScaffold
 import rj.qmce.lite.ui.wear.SettingsListHeader
 import rj.qmce.lite.ui.wear.SettingsSubHeader
 import rj.qmce.lite.ui.wear.SettingsSwitch
+import rj.qmce.lite.util.QmceLog
 import rj.qmce.lite.viewmodel.SettingsViewModel
 
 @Composable
@@ -149,13 +151,34 @@ fun NotificationSettingsScreen(
                                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 },
                             )
-                        }.onFailure {
-                            context.startActivity(
-                                Intent(
-                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                    Uri.parse("package:${context.packageName}"),
-                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        }.onFailure { primary ->
+                            QmceLog.w(
+                                "NotificationSettings",
+                                "App notification settings unavailable; trying app details",
+                                primary,
                             )
+                            // Wear OS / stripped ROMs may ship no APPLICATION_DETAILS_SETTINGS
+                            // activity (#22): guard the fallback too and degrade to a toast
+                            // instead of throwing out of the click handler.
+                            runCatching {
+                                context.startActivity(
+                                    Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse("package:${context.packageName}"),
+                                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            }.onFailure { secondary ->
+                                QmceLog.w(
+                                    "NotificationSettings",
+                                    "App details settings unavailable either",
+                                    secondary,
+                                )
+                                Toast.makeText(
+                                    context,
+                                    "未能打开系统设置，请在系统设置中手动开启通知权限",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
                         }
                     },
                     modifier = Modifier

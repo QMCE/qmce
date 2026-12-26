@@ -76,8 +76,16 @@ internal class TransformingLazyColumnScrollScope(
     }
 }
 
+// Vendored-source crash fix (App Center #14): an empty visibleItems list used to divide by
+// zero here. Callers such as LazyLayoutSemanticState.scrollOffset read this property without
+// an isEmpty guard while the list transitions through an empty measure state during scrolling.
 internal val TransformingLazyColumnMeasureResult.visibleItemsAverageHeight: Int
-    get() = visibleItems.fastSumBy { it.measuredHeight } / visibleItems.size
+    get() =
+        if (visibleItems.isEmpty()) {
+            0
+        } else {
+            visibleItems.fastSumBy { it.measuredHeight } / visibleItems.size
+        }
 
 private class ItemFoundInScroll(
     val itemOffset: Int,
