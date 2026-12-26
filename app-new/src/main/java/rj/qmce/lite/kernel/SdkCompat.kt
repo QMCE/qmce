@@ -18,6 +18,14 @@ import com.tencent.qqnt.kernel.nativeinterface.IKernelRecentContactListener
 import com.tencent.qqnt.kernel.nativeinterface.RecentContactInfo
 import com.tencent.qqnt.kernel.nativeinterface.RecentContactListChangedInfo
 
+/** Field-safe snapshot of a qq-sdk SimpleAvInfo (see [SdkCompat.readSimpleAvInfo]). */
+data class SimpleAvInfoFields(
+    val peerUin: String,
+    val peerUid: String,
+    val peerNickname: String,
+    val isOnlyAudio: Boolean,
+)
+
 /**
  * Prefers readable Kotlin method names on the single qq-sdk.jar; short JVM
  * names remain as a compatibility fallback.
@@ -241,6 +249,50 @@ object SdkCompat {
         )
         true
     }.getOrDefault(false)
+
+    /**
+     * The bundled qq-sdk.jar keeps Kotlin @Metadata on
+     * com.tencent.qqnt.qav_component_impl.qav.session.SimpleAvInfo that still
+     * declares the peerUin/peerUid/peerNickname/isOnlyAudio properties, but the
+     * class file only exposes the short backing fields (b/c/d/e). Kotlin call
+     * sites compile fine and then die at runtime with
+     * NoSuchMethodError: SimpleAvInfo.getPeerUin()Ljava/lang/String; (issue #27).
+     * Read the values reflectively instead: getter first, then backing field by
+     * readable name, then the short JVM field, then a safe default.
+     */
+    fun readSimpleAvInfo(info: Any?): SimpleAvInfoFields {
+        if (info == null) return SimpleAvInfoFields("", "", "", false)
+        val clazz = info.javaClass
+        fun string(getter: String, readableField: String, shortField: String): String {
+            runCatching { clazz.getMethod(getter).invoke(info) as? String }
+                .getOrNull()?.let { return it }
+            for (name in listOf(readableField, shortField)) {
+                runCatching {
+                    val field = clazz.getDeclaredField(name)
+                    field.isAccessible = true
+                    field.get(info) as? String
+                }.getOrNull()?.let { return it }
+            }
+            return ""
+        }
+        val onlyAudio = runCatching {
+            clazz.getMethod("isOnlyAudio").invoke(info) as? Boolean
+        }.getOrNull()
+            ?: listOf("isOnlyAudio", "e").firstNotNullOfOrNull { name ->
+                runCatching {
+                    val field = clazz.getDeclaredField(name)
+                    field.isAccessible = true
+                    field.get(info) as? Boolean
+                }.getOrNull()
+            }
+            ?: false
+        return SimpleAvInfoFields(
+            peerUin = string("getPeerUin", "peerUin", "b"),
+            peerUid = string("getPeerUid", "peerUid", "c"),
+            peerNickname = string("getPeerNickname", "peerNickname", "d"),
+            isOnlyAudio = onlyAudio,
+        )
+    }
 
     private fun invokeVoid(
         target: Any,

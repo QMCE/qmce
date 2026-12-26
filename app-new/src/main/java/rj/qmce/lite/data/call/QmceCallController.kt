@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import mqq.app.MobileQQ
 import rj.qmce.lite.QmceApplication
 import rj.qmce.lite.kernel.KernelBridge
+import rj.qmce.lite.kernel.SdkCompat
 import rj.qmce.lite.ui.call.QmceCallActivity
 
 enum class CallMode(val isOnlyAudio: Boolean) {
@@ -509,7 +510,11 @@ object QmceCallController {
         val outgoing = pendingOutgoing
         if (outgoing != null && outgoing.generation == activeGeneration) return
         val info = runCatching { binder.p() }.getOrNull() ?: return
-        val peerUin = info.peerUin.orEmpty()
+        // Issue #27: SimpleAvInfo in qq-sdk.jar declares peerUin/peerUid/peerNickname/
+        // isOnlyAudio only in Kotlin metadata; the class file has no getters, so direct
+        // property access throws NoSuchMethodError at runtime. Read fields via SdkCompat.
+        val avInfo = SdkCompat.readSimpleAvInfo(info)
+        val peerUin = avInfo.peerUin
         if (peerUin.isBlank()) return
 
         val current = _state.value
@@ -519,12 +524,12 @@ object QmceCallController {
         val currentPeer = current.peer
         val peer = CallPeer(
             uin = peerUin,
-            uid = info.peerUid.orEmpty().ifBlank { currentPeer?.uid.orEmpty() },
-            name = info.peerNickname.orEmpty().ifBlank { currentPeer?.name ?: peerUin },
+            uid = avInfo.peerUid.ifBlank { currentPeer?.uid.orEmpty() },
+            name = avInfo.peerNickname.ifBlank { currentPeer?.name ?: peerUin },
         )
         _state.value = current.copy(
             peer = peer,
-            mode = if (info.isOnlyAudio) CallMode.Voice else CallMode.Video,
+            mode = if (avInfo.isOnlyAudio) CallMode.Voice else CallMode.Video,
             endMessage = null,
         )
     }
