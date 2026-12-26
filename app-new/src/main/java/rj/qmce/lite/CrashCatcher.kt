@@ -71,6 +71,7 @@ object CrashCatcher {
             return
         }
 
+        val benign = isBenignKernelSendRace(throwable)
         val report = CrashReport(
             id = createReportId(),
             process = processTag(context),
@@ -84,7 +85,22 @@ object CrashCatcher {
             throwable
         )
         persistReport(context, report)
-        reportToAppCenter(context, report, throwable)
+        reportToAppCenter(context, report, throwable, fatal = !benign)
+
+        if (benign) {
+            // qq-sdk.jar internals (KernelSendObserver.onReceive) call
+            // MobileQQ.sMobileQQ.peekAppRuntime().getCurrentUin() without a null
+            // check, and the SDK itself attaches that observer to every kernel
+            // send via NewIntent.setObserver. After logout nulls the runtime, a
+            // late send result dispatches into it and NPEs on a Job pool thread
+            // (issue #29). We do not register or proxy that observer, so the
+            // only source-level hook is this handler: log, report, drop the
+            // result, and let the pool thread die without a crash UI. The
+            // executor respawns it; login/send state is unaffected.
+            QmceLog.w(TAG, "suppressed benign KernelSendObserver send-race NPE report=${report.id}")
+            handlingCrash.set(false)
+            return
+        }
 
         val intent = Intent(context, rj.qmce.lite.ui.CrashActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -110,7 +126,28 @@ object CrashCatcher {
             .commit()
     }
 
-    private fun reportToAppCenter(context: Context, report: CrashReport, throwable: Throwable) {
+    /**
+     * Matches the exact qq-sdk send-race from issue #29: NPE invoking
+     * mqq.app.AppRuntime.getCurrentUin() thrown inside
+     * com.tencent.qqnt.kernel.msf.KernelSendObserver.onReceive. Deliberately
+     * narrow — any other NPE keeps the normal crash flow.
+     */
+    private fun isBenignKernelSendRace(throwable: Throwable): Boolean {
+        if (throwable !is NullPointerException) return false
+        val message = throwable.message.orEmpty()
+        if (!message.contains("mqq.app.AppRuntime.getCurrentUin")) return false
+        return throwable.stackTrace.any { frame ->
+            frame.className == "com.tencent.qqnt.kernel.msf.KernelSendObserver" &&
+                frame.methodName == "onReceive"
+        }
+    }
+
+    private fun reportToAppCenter(
+        context: Context,
+        report: CrashReport,
+        throwable: Throwable,
+        fatal: Boolean = true,
+    ) {
         if (!SettingsViewModel.isAppCenterReportingEnabled(context)) {
             QmceLog.w(TAG, "App Center disabled; skip trackError report=${report.id}")
             return
@@ -122,7 +159,7 @@ object CrashCatcher {
                     "qmce_report_id" to report.id,
                     "qmce_process" to report.process,
                     "qmce_thread" to report.thread,
-                    "qmce_fatal" to "true",
+                    "qmce_fatal" to fatal.toString(),
                 ),
                 emptyList(),
             )
