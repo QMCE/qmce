@@ -11,6 +11,10 @@
 -keep class android.** { *; }
 -keep class d.c.g.** { *; }
 
+# wx VAD: libwx-asr-vad.so 通过名字 FindClass/GetFieldID 解析 com/wx/voice/vad/*
+# （Java_com_wx_voice_vad_WXVadNative_* 符号），R8 改名会让 PTT 翻译在 release 里再崩（issue #25）
+-keep class com.wx.voice.vad.** { *; }
+
 # QQ Native bindings
 -keep class NS_** { *; }
 -keep class NS_MOBILE_FEEDS.** { *; }
